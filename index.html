@@ -131,6 +131,8 @@ img{display:block;max-width:100%}
 .type-chip{position:absolute;top:10px;left:10px;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:700;color:#fff;backdrop-filter:blur(4px)}
 .type-chip.lost{background:rgba(224,112,42,.92)}
 .type-chip.found{background:rgba(29,127,224,.92)}
+.reward-chip{position:absolute;left:10px;bottom:10px;padding:4px 10px;border-radius:999px;font-size:12.5px;font-weight:800;background:#FFD54A;color:#5A3B00;box-shadow:0 2px 6px rgba(0,0,0,.15)}
+.reward-tag{display:inline-flex;align-items:center;gap:6px;padding:4px 12px;border-radius:999px;font-size:13px;font-weight:800;background:#FFF4CC;color:#7A5200}
 .sample-chip{position:absolute;top:10px;right:10px;padding:3px 8px;border-radius:6px;font-size:11px;font-weight:600;background:rgba(22,40,74,.6);color:#fff}
 .card-body{padding:14px 16px 16px;display:flex;flex-direction:column;gap:4px;flex:1}
 .card-top{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:2px}
@@ -569,6 +571,7 @@ const today = () => { const d=new Date(); d.setMinutes(d.getMinutes()-d.getTimez
 const fmtDate = s => s ? s.slice(0,10).replace(/-/g,'.') : '';
 const fmtDateTime = s => { if(!s) return ''; const d=new Date(s); const p=n=>String(n).padStart(2,'0'); return `${d.getFullYear()}.${p(d.getMonth()+1)}.${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 const relTime = s => { const diff=(Date.now()-new Date(s).getTime())/1000; if(diff<60) return '방금 전'; if(diff<3600) return Math.floor(diff/60)+'분 전'; if(diff<86400) return Math.floor(diff/3600)+'시간 전'; if(diff<86400*7) return Math.floor(diff/86400)+'일 전'; return fmtDate(new Date(s).toISOString()); };
+const fmtWon = n => { n=+n||0; if(!n) return ''; return (n>=10000 && n%10000===0) ? (n/10000).toLocaleString()+'만원' : n.toLocaleString()+'원'; };
 const maskName = n => { n=String(n||''); if(n.length<=1) return n+'*'; if(n.length===2) return n[0]+'*'; return n[0]+'*'.repeat(n.length-2)+n[n.length-1]; };
 const clone = o => JSON.parse(JSON.stringify(o));
 // 데모용 단순 해시(cyrb53). 실서비스는 Supabase Auth(bcrypt)가 비밀번호를 처리합니다.
@@ -628,7 +631,7 @@ const Api = (() => {
     return {
       id:it.id, type:it.type, title:it.title, category:it.category, place:it.place, date:it.date,
       description:it.description, images:it.images||[], art:it.art||null, status:it.status,
-      verified:!!it.verified, highValue:!!it.highValue, isSample:!!it.isSample,
+      verified:!!it.verified, highValue:!!it.highValue, isSample:!!it.isSample, reward: it.type==='lost' ? (+it.reward||0) : 0,
       createdAt:it.createdAt, updatedAt:it.updatedAt, returnedAt:it.returnedAt||null,
       authorName: author ? maskName(author.name) : '탈퇴한 사용자',
       isMine: !!(m && m.id===it.authorId),
@@ -651,6 +654,7 @@ const Api = (() => {
     if(!/^\d{4}-\d{2}-\d{2}$/.test(s(d.date))) errs.date='날짜를 선택해 주세요.';
     else if(d.date > today()) errs.date='미래 날짜는 선택할 수 없습니다.';
     if(s(d.description).length<10 || s(d.description).length>800) errs.description='물건 특징을 10~800자로 입력해 주세요.';
+    if(type==='lost' && s(d.reward)!==''){ const r=Number(s(d.reward)); if(!Number.isInteger(r) || r<0 || r>10000000) errs.reward='사례금은 0~10,000,000원 사이의 숫자로 입력해 주세요.'; }
     for(const f of ['title','place','description']) if(PHONE_RE.test(s(d[f]))) errs[f]='공개 게시글에는 전화번호를 적을 수 없어요. 연락 방법 칸을 이용해 주세요.';
     const imgs = Array.isArray(d.images) ? d.images : [];
     if(imgs.length>3) errs.images='사진은 최대 3장까지 올릴 수 있어요.';
@@ -674,8 +678,16 @@ const Api = (() => {
   }
 
   /* ---- 시드 데이터 ---- */
+  const SAMPLE_REWARDS = {'L-S001':30000,'L-S002':10000,'L-S004':50000,'L-S006':20000};
+  function migrate(){
+    if(Store.get(P+'rewardMigrated')) return;
+    const list = load('lostItems'); let changed=false;
+    list.forEach(i=>{ if(i.isSample && i.reward===undefined && SAMPLE_REWARDS[i.id]){ i.reward = SAMPLE_REWARDS[i.id]; changed=true; } });
+    if(changed) save('lostItems', list);
+    Store.set(P+'rewardMigrated', true);
+  }
   function seed(){
-    if(Store.get(P+'seeded')) return;
+    if(Store.get(P+'seeded')) return migrate();
     const now = Date.now(); const ago = h => new Date(now - h*3600e3).toISOString();
     const users = [
       {id:'U-DEMO1', name:'김민준', email:'demo1@findit.kr', pw:hash('demo1234'+'demo1@findit.kr'), createdAt:'2026-03-02T10:00:00.000Z', isSample:true},
@@ -723,6 +735,7 @@ const Api = (() => {
     save('secrets',secrets); save('contacts',contacts); save('claims',claims);
     save('reports',[]); save('attempts',{});
     Store.set(P+'seeded', true);
+    migrate();
   }
 
   return {
@@ -777,7 +790,7 @@ const Api = (() => {
       const m = requireMe(); if(!['lost','found'].includes(type)) fail('잘못된 요청입니다.');
       const errs = validateItem(type, d, false); if(Object.keys(errs).length) { const e = new ApiError('입력 내용을 확인해 주세요.'); e.fields = errs; throw e; }
       const t = new Date().toISOString();
-      const it = { id:uid(type==='lost'?'L':'F'), type, title:d.title.trim(), category:d.category, place:d.place.trim(), date:d.date, description:d.description.trim(), images:d.images||[], status: type==='lost'?'searching':'found', verified:false, highValue:!!d.highValue, isSample:false, authorId:m.id, createdAt:t, updatedAt:t };
+      const it = { id:uid(type==='lost'?'L':'F'), type, title:d.title.trim(), category:d.category, place:d.place.trim(), date:d.date, description:d.description.trim(), images:d.images||[], status: type==='lost'?'searching':'found', verified:false, highValue:!!d.highValue, reward: type==='lost' ? (Number(String(d.reward||'').trim())||0) : 0, isSample:false, authorId:m.id, createdAt:t, updatedAt:t };
       const tbl = tableOf(it.id); const list = load(tbl); list.push(it);
       const sec = load('secrets'), con = load('contacts');
       if(String(d.secretQuestion||'').trim()) sec[it.id] = {question:d.secretQuestion.trim(), answer:d.secretAnswer.trim()};
@@ -789,7 +802,7 @@ const Api = (() => {
       const m = requireMe(); const tbl = tableOf(id); const list = load(tbl); const it = list.find(i=>i.id===id);
       if(!it) fail('게시글을 찾을 수 없습니다.'); if(it.authorId!==m.id) fail('본인이 작성한 게시글만 수정할 수 있습니다.');
       const errs = validateItem(it.type, d, id); if(Object.keys(errs).length) { const e = new ApiError('입력 내용을 확인해 주세요.'); e.fields = errs; throw e; }
-      Object.assign(it, { title:d.title.trim(), category:d.category, place:d.place.trim(), date:d.date, description:d.description.trim(), images:d.images||[], highValue:!!d.highValue, updatedAt:new Date().toISOString() });
+      Object.assign(it, { title:d.title.trim(), category:d.category, place:d.place.trim(), date:d.date, description:d.description.trim(), images:d.images||[], highValue:!!d.highValue, reward: it.type==='lost' ? (Number(String(d.reward||'').trim())||0) : 0, updatedAt:new Date().toISOString() });
       const sec = load('secrets'), con = load('contacts');
       const q = String(d.secretQuestion||'').trim(), a = String(d.secretAnswer||'').trim();
       if(q){ sec[id] = {question:q, answer: a || (sec[id]&&sec[id].answer) || ''}; }
@@ -974,6 +987,7 @@ function card(it){
     <div class="card-img"><img src="${esc(imgSrc(it))}" alt="${esc(it.title)} 사진" loading="lazy">
       <span class="type-chip ${it.type}">${it.type==='lost'?'분실물':'습득물'}</span>
       ${it.isSample?'<span class="sample-chip">샘플</span>':''}
+      ${it.reward && it.status!=='returned'?`<span class="reward-chip">사례금 ${fmtWon(it.reward)}</span>`:''}
       ${it.status==='returned'?`<div class="done-overlay"><span>${icon('check')}반환 완료</span></div>`:''}
     </div>
     <div class="card-body">
@@ -1114,14 +1128,15 @@ function Home(){
    페이지: 검색
    ========================================================================= */
 function Search(q){
-  const st = { q: q.q||'', type: ['lost','found'].includes(q.type)?q.type:'all', cat: q.cat||'', place:'', from:'', to:'', status: 'all', sort:'new' };
+  const st = { q: q.q||'', type: ['lost','found'].includes(q.type)?q.type:'all', cat: q.cat||'', place:'', from:'', to:'', status: 'all', sort:'new', reward:false };
   const filterHtml = () => `
     <h3>상세 필터 <button class="btn btn-ghost btn-sm" data-f="reset">${icon('refresh')}초기화</button></h3>
     <div class="field"><span class="label">구분</span><div class="seg" id="f-type">${[['all','전체'],['lost','분실물'],['found','습득물']].map(([v,l])=>`<button type="button" data-v="${v}" class="${st.type===v?'on':''}">${l}</button>`).join('')}</div></div>
     <div class="field"><span class="label">카테고리</span><div class="chips" id="f-cat"><button type="button" class="chip ${!st.cat?'on':''}" data-v="">전체</button>${CATS.map(c=>`<button type="button" class="chip ${st.cat===c.id?'on':''}" data-v="${c.id}">${c.name}</button>`).join('')}</div></div>
     <div class="field"><label for="f-place">장소 <span class="hint">(분실·습득 장소)</span></label><input class="input" id="f-place" placeholder="예: 신촌역, 도서관" value="${esc(st.place)}"></div>
     <div class="field"><span class="label">날짜</span><div class="date-row"><input type="date" class="input" id="f-from" aria-label="시작일" max="${today()}"><input type="date" class="input" id="f-to" aria-label="종료일" max="${today()}"></div></div>
-    <div class="field"><span class="label">진행 상태</span><div class="seg" id="f-status">${[['all','전체'],['open','진행 중'],['returned','반환 완료']].map(([v,l])=>`<button type="button" data-v="${v}" class="${st.status===v?'on':''}">${l}</button>`).join('')}</div></div>`;
+    <div class="field"><span class="label">진행 상태</span><div class="seg" id="f-status">${[['all','전체'],['open','진행 중'],['returned','반환 완료']].map(([v,l])=>`<button type="button" data-v="${v}" class="${st.status===v?'on':''}">${l}</button>`).join('')}</div></div>
+    <label class="check"><input type="checkbox" id="f-reward">사례금이 걸린 글만 보기</label>`;
   return { html: `<div class="container page">
     <div class="page-head"><h1>분실물 찾기</h1><p>여러 조건을 함께 적용해 원하는 물건을 찾아보세요.</p></div>
     <div class="search-top">
@@ -1132,7 +1147,7 @@ function Search(q){
       <aside class="filters" id="filters">${filterHtml()}</aside>
       <div>
         <div class="results-bar"><div class="count" id="r-count"></div>
-          <select class="select" id="f-sort" aria-label="정렬"><option value="new">최신순</option><option value="old">오래된 순</option></select></div>
+          <select class="select" id="f-sort" aria-label="정렬"><option value="new">최신순</option><option value="old">오래된 순</option><option value="reward">사례금 높은 순</option></select></div>
         <div class="active-filters" id="r-active"></div>
         <div id="r-list"></div>
       </div>
@@ -1151,11 +1166,12 @@ function Search(q){
         if(st.to && it.date > st.to) return false;
         if(st.status==='open' && it.status==='returned') return false;
         if(st.status==='returned' && it.status!=='returned') return false;
+        if(st.reward && !it.reward) return false;
         // 공개 필드만 검색 (비공개 인증 정보는 검색 대상에서 제외 — Api가 애초에 반환하지 않음)
         const hay = (it.title+' '+it.description+' '+it.place+' '+catName(it.category)).toLowerCase();
         return kw.every(k => hay.includes(k));
       });
-      list.sort((a,b)=> st.sort==='new' ? (b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)) : (a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt)));
+      list.sort((a,b)=> st.sort==='reward' ? ((b.reward||0)-(a.reward||0) || b.createdAt.localeCompare(a.createdAt)) : st.sort==='new' ? (b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)) : (a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt)));
       // 반환 완료 게시글은 같은 정렬 안에서 뒤로 (구분 표시)
       if(st.status==='all') list = [...list.filter(i=>i.status!=='returned'), ...list.filter(i=>i.status==='returned')];
       $('r-count').innerHTML = `검색 결과 <b>${list.length}</b>건` + (list.some(i=>i.status==='returned') && st.status==='all' ? ` <span class="hint">· 반환 완료 게시글은 뒤쪽에 흐리게 표시돼요</span>` : '');
@@ -1166,12 +1182,13 @@ function Search(q){
       if(st.place) chips.push(['place', `장소: ${st.place}`]);
       if(st.from||st.to) chips.push(['date', `${st.from?fmtDate(st.from):'처음'} ~ ${st.to?fmtDate(st.to):'오늘'}`]);
       if(st.status!=='all') chips.push(['status', st.status==='open'?'진행 중':'반환 완료']);
+      if(st.reward) chips.push(['reward','사례금 있음']);
       $('r-active').innerHTML = chips.map(([k,l])=>`<span class="af">${esc(l)}<button data-rm="${k}" aria-label="${esc(l)} 해제">${icon('x')}</button></span>`).join('');
       $('r-list').innerHTML = list.length ? `<div class="grid">${list.map(card).join('')}</div>`
         : `<div class="empty">${icon('search')}<h3>조건에 맞는 물건이 없어요</h3><p>검색어를 줄이거나 필터를 바꿔 보세요.<br>찾는 물건이 아직 없다면 먼저 등록해 두면 습득자가 연락할 수 있어요.</p><div class="action-row" style="justify-content:center;max-width:380px;margin:0 auto"><button class="btn btn-outline" data-f="reset">${icon('refresh')}검색 초기화</button><a class="btn btn-primary" href="#/register/lost">${icon('plus')}분실물 등록</a></div></div>`;
     };
     const syncUI = () => {
-      $('f-q').value = st.q; $('f-place').value = st.place; $('f-from').value = st.from; $('f-to').value = st.to; $('f-sort').value = st.sort;
+      $('f-q').value = st.q; $('f-reward').checked = st.reward; $('f-place').value = st.place; $('f-from').value = st.from; $('f-to').value = st.to; $('f-sort').value = st.sort;
       document.querySelectorAll('#f-type button').forEach(b=>b.classList.toggle('on', b.dataset.v===st.type));
       document.querySelectorAll('#f-status button').forEach(b=>b.classList.toggle('on', b.dataset.v===st.status));
       document.querySelectorAll('#f-cat .chip').forEach(b=>b.classList.toggle('on', b.dataset.v===st.cat));
@@ -1182,14 +1199,15 @@ function Search(q){
     $('f-from').addEventListener('change', e=>{ st.from=e.target.value; if(st.to && st.from>st.to){ st.to=st.from; } syncUI(); runSearch(); });
     $('f-to').addEventListener('change', e=>{ st.to=e.target.value; if(st.from && st.to<st.from){ st.from=st.to; } syncUI(); runSearch(); });
     $('f-sort').addEventListener('change', e=>{ st.sort=e.target.value; runSearch(); });
+    $('f-reward').addEventListener('change', e=>{ st.reward=e.target.checked; runSearch(); });
     $('ft-btn').addEventListener('click', ()=>$('filters').classList.toggle('open'));
     const main = document.getElementById('main');
     const onClick = e => {
       const seg = e.target.closest('#f-type button, #f-status button, #f-cat .chip');
       if(seg){ const box = seg.parentElement.id; if(box==='f-type') st.type=seg.dataset.v; else if(box==='f-status') st.status=seg.dataset.v; else st.cat=seg.dataset.v; syncUI(); runSearch(); return; }
       const rm = e.target.closest('[data-rm]');
-      if(rm){ const k=rm.dataset.rm; if(k==='q') st.q=''; if(k==='type') st.type='all'; if(k==='cat') st.cat=''; if(k==='place') st.place=''; if(k==='date'){st.from='';st.to='';} if(k==='status') st.status='all'; syncUI(); runSearch(); return; }
-      if(e.target.closest('[data-f="reset"]')){ Object.assign(st,{q:'',type:'all',cat:'',place:'',from:'',to:'',status:'all',sort:'new'}); syncUI(); runSearch(); toast('검색 조건을 초기화했어요.'); }
+      if(rm){ const k=rm.dataset.rm; if(k==='q') st.q=''; if(k==='type') st.type='all'; if(k==='cat') st.cat=''; if(k==='place') st.place=''; if(k==='date'){st.from='';st.to='';} if(k==='status') st.status='all'; if(k==='reward') st.reward=false; syncUI(); runSearch(); return; }
+      if(e.target.closest('[data-f="reset"]')){ Object.assign(st,{q:'',type:'all',cat:'',place:'',from:'',to:'',status:'all',sort:'new',reward:false}); syncUI(); runSearch(); toast('검색 조건을 초기화했어요.'); }
     };
     main.addEventListener('click', onClick);
     syncUI(); runSearch();
@@ -1226,6 +1244,7 @@ function ItemForm(type, editId){
         ${f('category','카테고리', `<select class="select" id="i-category" name="category"><option value="">선택해 주세요</option>${CATS.map(c=>`<option value="${c.id}" ${v.category===c.id?'selected':''}>${c.name}</option>`).join('')}</select>`)}
         ${f('place', `${W} 장소`, `<input class="input" id="i-place" name="place" maxlength="60" placeholder="예: 신촌역 2번 출구 근처" value="${esc(v.place)}">`)}
         ${f('date', `${W} 날짜`, `<input type="date" class="input" id="i-date" name="date" max="${today()}" value="${esc(v.date)}">`)}
+        ${isLost ? f('reward','사례금 (선택)', `<input type="number" class="input" id="i-reward" name="reward" min="0" max="10000000" step="1000" inputmode="numeric" placeholder="예: 30000 (없으면 비워 두세요)" value="${v.reward?esc(v.reward):''}">`, {req:false, full:true, hint:'사례금을 걸면 목록에 표시되어 더 많은 사람이 관심을 가져요. 사례금은 <b>물건을 돌려받은 뒤 직접</b> 전달하세요.'}) : ''}
         ${f('description','물건의 일반적인 특징', `<textarea class="textarea" id="i-description" name="description" maxlength="800" placeholder="${isLost?'색상, 브랜드 유무, 크기, 들어 있던 물건 등 누구나 볼 수 있는 특징을 적어 주세요.':'색상, 크기, 발견 당시 상황 등을 적어 주세요. 주인만 알 수 있는 특징은 적지 마세요.'}">${esc(v.description)}</textarea><div class="counter"><span id="desc-n">${v.description.length}</span>/800</div>`, {full:true})}
       </div></div>
       <div class="form-section"><h3>${icon('image')}사진 <span class="hint" style="font-weight:500">(선택 · 최대 3장)</span></h3>
@@ -1286,7 +1305,7 @@ function ItemForm(type, editId){
       e.preventDefault();
       const d = { title:form.title.value, category:form.category.value, place:form.place.value, date:form.date.value, description:form.description.value, images,
         contactMethod:form.contactMethod.value, contactValue:form.contactValue.value, secretQuestion:form.secretQuestion.value, secretAnswer:form.secretAnswer.value,
-        highValue:form.highValue.checked, removeSecret: form.removeSecret ? form.removeSecret.checked : false };
+        highValue:form.highValue.checked, reward: form.reward ? form.reward.value : '', removeSecret: form.removeSecret ? form.removeSecret.checked : false };
       if(d.removeSecret){ d.secretQuestion=''; d.secretAnswer=''; }
       form.querySelectorAll('.has-error').forEach(x=>x.classList.remove('has-error'));
       try {
@@ -1378,10 +1397,12 @@ function Detail(id){
           <div class="info-row"><dt>${icon('package')}카테고리</dt><dd>${catName(it.category)}</dd></div>
           <div class="info-row"><dt>${icon('pin')}${W} 장소</dt><dd>${esc(it.place)}</dd></div>
           <div class="info-row"><dt>${icon('calendar')}${W} 날짜</dt><dd>${fmtDate(it.date)}</dd></div>
+          ${isLost?`<div class="info-row"><dt>${icon('sparkle')}사례금</dt><dd>${it.reward?`<span class="reward-tag">${fmtWon(it.reward)}</span>`:'<span class="hint">없음</span>'}</dd></div>`:''}
           <div class="info-row"><dt>${icon('clock')}작성일</dt><dd>${fmtDateTime(it.createdAt)}${it.updatedAt!==it.createdAt?` <span class="hint">(수정됨)</span>`:''}</dd></div>
           <div class="info-row"><dt>${icon('shield')}소유자 인증</dt><dd>${it.hasQuestion?'비공개 확인 질문 설정됨':'등록자 직접 확인 방식'}</dd></div>
         </dl>
         <div class="desc-box"><h3>물건 특징</h3><p>${esc(it.description)}</p></div>
+        ${it.reward && it.status!=='returned'?`<div class="notice notice-info" style="margin-top:16px">${icon('info')}<div><b>사례금 ${fmtWon(it.reward)}</b> · 사례금은 물건을 실제로 돌려받은 뒤 등록자와 직접 주고받아요. 물건을 받기 전에 사례금·택배비를 먼저 요구하거나 보내는 것은 사기일 수 있어요.</div></div>`:''}
         ${it.highValue?`<div class="notice notice-warn" style="margin-top:16px">${icon('receipt')}<div><b>고가 물품</b> · 소유자 확인 시 영수증, 구매 내역, 시리얼 번호 등 추가 증빙을 준비해 주세요.</div></div>`:''}
         ${actionHtml}
       </div>
@@ -1444,7 +1465,7 @@ function claimModal(it){
     <div class="notice notice-info">${icon('info')}<div><ul style="margin:0 0 0 16px">
       <li>답변이 일치하면 요청이 등록자에게 전달되고, <b>등록자가 최종 승인</b>해야 연락처가 공개돼요.</li>
       <li>답변이 ${MAX_FAILS}번 연속 틀리면 <b>${LOCK_MINUTES}분 동안</b> 다시 시도할 수 없어요. (남은 기회 ${info.attemptsLeft}회)</li>
-      <li>허위로 소유권을 주장하면 이용이 제한될 수 있습니다.</li></ul></div></div>
+      <li>허위로 소유권을 주장하면 이용이 제한될 수 있습니다.</li>${isLost && it.reward?`<li>사례금(${fmtWon(it.reward)})은 물건을 <b>직접 돌려준 뒤</b> 받을 수 있어요. 물건 전달 전에 돈을 요구하지 마세요.</li>`:''}</ul></div></div>
     ${info.highValue?`<div class="notice notice-warn">${icon('receipt')}<div><b>고가 물품입니다.</b> 승인 과정에서 영수증·구매 내역·시리얼 번호 등 추가 증빙을 요청받을 수 있어요.</div></div>`:''}
     <div class="notice notice-warn" style="font-size:13px">${icon('alert')}<div>시연 버전에서는 답변 비교가 브라우저 안에서 이루어집니다. 실제 서비스에서는 서버에서 비교하며 정답은 브라우저로 전송되지 않습니다.</div></div>
     <div class="modal-foot"><button class="btn btn-outline" data-close>취소</button><button class="btn btn-primary" id="c-next">다음 ${icon('right')}</button></div></div>`,
